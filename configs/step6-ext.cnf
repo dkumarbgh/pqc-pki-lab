@@ -1,0 +1,7 @@
+# Extra X.509 profile for step 6: a CA cert that the step 3 intermediate
+# (pathlen:0) is NOT allowed to issue. Used to test the pathlen check.
+[sub_ca]
+basicConstraints=critical,CA:TRUE
+keyUsage=critical,keyCertSign,cRLSign
+subjectKeyIdentifier=hash
+authorityKeyIdentifier=keyid:always

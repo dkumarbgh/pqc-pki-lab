@@ -1,0 +1,84 @@
+# CI for the PQC PKI lab: every push and pull request re-runs the lab
+# checks on Ubuntu 26.04 with its stock OpenSSL 3.5, then uses the
+# crypto inventory as a gate. Any [FAIL] line turns the build red.
+name: pqc-lab
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * 1"   # weekly, Monday 03:30 UTC: catches package/tool drift
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install shellcheck and python3
+        run: apt-get update && apt-get install -y --no-install-recommends shellcheck python3
+      - name: shellcheck (warnings and errors)
+        run: shellcheck -S warning scripts/*.sh
+      - name: Python syntax check
+        run: python3 -m py_compile scripts/pqc-inventory.py
+
+  lab:
+    # Steps 1-4, 6 and the step 8 inventory gate.
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install OpenSSL 3.5, Python 3, Java 25
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            openssl ca-certificates python3 openjdk-25-jdk-headless
+          openssl version
+          java -version
+      - name: Step 1 - PQC algorithms present
+        run: bash scripts/verify-openssl.sh
+      - name: Step 2 - hybrid key exchange (X25519MLKEM768)
+        run: bash scripts/hybrid-kex.sh
+      - name: Step 3 - ML-DSA-65 PKI and mutual TLS
+        run: bash scripts/ml-dsa-pki.sh
+      - name: Step 4 - dual certificate server (ML-DSA + RSA)
+        run: bash scripts/dual-cert.sh
+      - name: Step 6 - negative and interop tests (OpenSSL + Java)
+        run: bash scripts/negative-interop.sh
+      - name: Step 8 - inventory gate
+        run: OUT="$GITHUB_WORKSPACE/inventory-out" bash scripts/inventory-gate.sh
+      - name: Upload inventory reports (CSV + JSON)
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: inventory-reports
+          path: inventory-out/
+          if-no-files-found: warn
+
+  composite:
+    # Step 5 needs hybrid-provider built from source (experimental,
+    # pinned to the commit tested in the lab).
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    env:
+      HYBRID_PROVIDER_COMMIT: 0f126b9
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install OpenSSL 3.5 and build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            openssl ca-certificates python3 build-essential cmake libssl-dev git
+      - name: Build hybrid-provider at the pinned commit
+        run: |
+          git clone https://github.com/baentsch/hybrid-provider /opt/hybrid-provider
+          git -C /opt/hybrid-provider checkout "$HYBRID_PROVIDER_COMMIT"
+          cmake -S /opt/hybrid-provider -B /opt/hybrid-provider/build
+          cmake --build /opt/hybrid-provider/build -j4
+          ls -l /opt/hybrid-provider/build/hybrid.so
+      - name: Step 5 - composite certificates (RFC 10073)
+        run: OPENSSL_MODULES=/opt/hybrid-provider/build bash scripts/composite.sh
