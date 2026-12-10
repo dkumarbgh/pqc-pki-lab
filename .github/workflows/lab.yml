@@ -53,7 +53,7 @@ jobs:
         run: OUT="$GITHUB_WORKSPACE/inventory-out" bash scripts/inventory-gate.sh
       - name: Upload inventory reports (CSV + JSON)
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: inventory-reports
           path: inventory-out/
